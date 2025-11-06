@@ -10,9 +10,15 @@ It provides a scalable architecture for asset discovery, vulnerability scanning,
 - Django      ->    Web framework
 - Celery      ->    Async task manager
 - Redis	      ->    Message broker / cache
-- PostgreSQL  ->	   Database
+- PostgreSQL  ->	  Database
 - NGINX	      ->    Reverse proxy + SSL
 - Ollama      ->    AI-based reporting 
+
+---
+
+## Prerequisite
+- create .env 
+- make certs
 
 ---
 
@@ -21,6 +27,13 @@ It provides a scalable architecture for asset discovery, vulnerability scanning,
 - make build
 - make up
 - make down
+
+---
+
+## 
+
+- make username
+- make logs
 
 ## Run
 
