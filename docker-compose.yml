@@ -23,20 +23,20 @@ services:
 
   celery:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
+      context: ./core
+      dockerfile: backend/Dockerfile
     restart: always
-    entrypoint: /usr/src/app/celery-entrypoint.sh
+    entrypoint: /usr/src/app/core/backend/entrypoints/celery-entrypoint.sh
     # command: celery -A resec worker --autoscale=${MAX_CONCURRENCY},${MIN_CONCURRENCY} -l INFO
     volumes:
-      - ./backend:/usr/src/app
+      - ./core/backend:/usr/src/app/core/backend
       - github_repos:/usr/src/github
       - wordlist:/usr/src/wordlist
       - scan_results:/usr/src/scan_results
       - gf_patterns:/root/.gf
       - nuclei_templates:/root/nuclei-templates
       - tool_config:/root/.config
-      - static_volume:/usr/src/app/staticfiles/
+      - static_volume:/usr/src/app/core/backend/staticfiles/
     environment:
       - DEBUG=0
       - CELERY_BROKER=redis://redis:6379/0
@@ -49,6 +49,7 @@ services:
       - POSTGRES_HOST=${POSTGRES_HOST}
       - MAX_CONCURRENCY=${MAX_CONCURRENCY}
       - MIN_CONCURRENCY=${MIN_CONCURRENCY}
+      - PYTHONPATH=${PYTHONPATH}
     depends_on:
       - db
       - redis
@@ -57,9 +58,9 @@ services:
 
   celery-beat:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
-    entrypoint: /usr/src/app/beat-entrypoint.sh
+      context: ./core
+      dockerfile: backend/Dockerfile
+    entrypoint: /usr/src/app/core/backend/entrypoints/beat-entrypoint.sh
     command: celery -A resec beat -l INFO --scheduler django_celery_beat.schedulers:DatabaseScheduler
     environment:
       - CELERY_BROKER=redis://redis:6379/0
@@ -69,11 +70,12 @@ services:
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - POSTGRES_PORT=${POSTGRES_PORT}
       - POSTGRES_HOST=${POSTGRES_HOST}
+      - PYTHONPATH=${PYTHONPATH}
     depends_on:
       - celery
       - db
     volumes:
-      - ./backend:/usr/src/app
+      - ./core/backend:/usr/src/app/core/backend
       - github_repos:/usr/src/github
       - wordlist:/usr/src/wordlist
       - scan_results:/usr/src/scan_results
@@ -85,9 +87,9 @@ services:
 
   backend:
     build:
-      context: ./backend
-      dockerfile: Dockerfile
-    entrypoint: /usr/src/app/entrypoint.sh
+      context: ./core
+      dockerfile: backend/Dockerfile
+    entrypoint: /usr/src/app/core/backend/entrypoints/entrypoint.sh
     restart: always
     image: resec-core:latest
     env_file:
@@ -102,15 +104,16 @@ services:
       - POSTGRES_PORT=${POSTGRES_PORT}
       - POSTGRES_HOST=${POSTGRES_HOST}
       - DJANGO_SUPERUSER_PASSWORD=${DJANGO_SUPERUSER_PASSWORD}
+      - PYTHONPATH=${PYTHONPATH}
     volumes:
-      - ./backend:/usr/src/app
+      - ./core/backend:/usr/src/app/core/backend
       - github_repos:/usr/src/github
       - wordlist:/usr/src/wordlist
       - scan_results:/usr/src/scan_results
       - gf_patterns:/root/.gf
       - nuclei_templates:/root/nuclei-templates
       - tool_config:/root/.config
-      - static_volume:/usr/src/app/staticfiles/
+      - static_volume:/usr/src/app/core/backend/staticfiles/
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -141,7 +144,7 @@ services:
         target: /etc/nginx/certs/resec_rsa.key
     volumes:
       - ./config/nginx/resec.conf:/etc/nginx/conf.d/resec.conf:ro
-      - static_volume:/usr/src/app/staticfiles/
+      - static_volume:/usr/src/app/core/backend/staticfiles/
       - scan_results:/usr/src/scan_results
     networks:
       - resec_network

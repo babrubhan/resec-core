@@ -1,6 +1,6 @@
 #!/bin/bash
 
-cat ../backend/art/resec.txt
+cat ../src/static/art/resec.txt
 echo "Uninstalling resec"
 
 if [ "$EUID" -ne 0 ]
