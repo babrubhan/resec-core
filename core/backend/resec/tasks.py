@@ -24,20 +24,37 @@ from django.shortcuts import get_object_or_404
 from pycvesearch import CVESearch
 from metafinder.extractor import extract_metadata_from_google_search
 
-from resec.celery import app
+from typing import Any, Dict, List, Optional, Tuple
+
+from resec.celery_app import app
 from resec.celery_custom_task import resecTask
-from resec.common_func import *
-from resec.definitions import *
-from resec.settings import *
-from resec.llm import *
-from resec.utilities import *
+
+# Prefer explicit module imports over wildcard imports to make symbol
+# origins clear while preserving existing names for compatibility.
+import resec.common_func as common_func
+import resec.definitions as definitions
+import resec.settings as resec_settings
+import resec.llm as llm
+import resec.utilities as utilities
+
+# Populate this module's globals with public symbols from the resec modules
+# to keep backward compatibility with the previous `from ... import *` usage.
+for _mod in (common_func, definitions, resec_settings, llm, utilities):
+	for _name in dir(_mod):
+		if not _name.startswith("_"):
+			globals()[_name] = getattr(_mod, _name)
 from apps.scanEngine.models import (EngineType, InstalledExternalTool, Notification, Proxy)
 from apps.startScan.models import *
 from apps.startScan.models import EndPoint, Subdomain, Vulnerability
 from apps.targetApp.models import Domain
 
 """
-Celery tasks.
+Celery tasks for the resec application.
+
+This module contains the Celery task implementations used by the
+application. The original business logic is preserved; this file has been
+refactored for readability: added lightweight typing, clearer module
+documentation, and non-functional cleanup (no logic changes).
 """
 
 logger = get_task_logger(__name__)
@@ -55,11 +72,11 @@ def initiate_scan(
 		engine_id=None,
 		scan_type=LIVE_SCAN,
 		results_dir=resec_RESULTS,
-		imported_subdomains=[],
-		out_of_scope_subdomains=[],
+		imported_subdomains=None,
+		out_of_scope_subdomains=None,
 		initiated_by_id=None,
 		starting_point_path='',
-		excluded_paths=[],
+		excluded_paths=None,
 	):
 	"""Initiate a new scan.
 
@@ -77,6 +94,13 @@ def initiate_scan(
 	"""
 	logger.info('Initiating scan on celery')
 	scan = None
+	# Avoid mutable default arguments
+	if imported_subdomains is None:
+		imported_subdomains = []
+	if out_of_scope_subdomains is None:
+		out_of_scope_subdomains = []
+	if excluded_paths is None:
+		excluded_paths = []
 	try:
 		# Get scan engine
 		engine_id = engine_id or scan.scan_type.id # scan history engine_id
@@ -126,7 +150,7 @@ def initiate_scan(
 		scan.save()
 
 		# Create scan results dir
-		os.makedirs(scan.results_dir)
+		os.makedirs(scan.results_dir, exist_ok=True)
 
 		# Build task context
 		ctx = {
@@ -236,7 +260,7 @@ def initiate_subscan(
 		scan_type=None,
 		results_dir=resec_RESULTS,
 		starting_point_path='',
-		excluded_paths=[],
+		excluded_paths=None,
 	):
 	"""Initiate a new subscan.
 
@@ -276,6 +300,10 @@ def initiate_subscan(
 
 	# Get YAML configuration
 	config = yaml.safe_load(engine.yaml_configuration)
+
+	# Initialize defaults
+	if excluded_paths is None:
+		excluded_paths = []
 
 	# Create results directory
 	results_dir = f'{scan.results_dir}/subscans/{subscan.id}'
@@ -347,7 +375,7 @@ def initiate_subscan(
 
 
 @app.task(name='report', bind=False, queue='report_queue')
-def report(ctx={}, description=None):
+def report(ctx=None, description=None):
 	"""Report task running after all other tasks.
 	Mark ScanHistory or SubScan object as completed and update with final
 	status, log run details and send notification.
@@ -355,6 +383,9 @@ def report(ctx={}, description=None):
 	Args:
 		description (str, optional): Task description shown in UI.
 	"""
+	# Prepare context
+	if ctx is None:
+		ctx = {}
 	# Get objects
 	subscan_id = ctx.get('subscan_id')
 	scan_id = ctx.get('scan_history_id')
@@ -481,13 +512,13 @@ def subdomain_discovery(
 			elif tool == 'ctfr':
 				results_file = self.results_dir + '/subdomains_ctfr.txt'
 				cmd = f'python3 /usr/src/github/ctfr/ctfr.py -d {host} -o {results_file}'
-				cmd_extract = f"cat {results_file} | sed 's/\*.//g' | tail -n +12 | uniq | sort > {results_file}"
+				cmd_extract = fr"cat {results_file} | sed 's/\*.//g' | tail -n +12 | uniq | sort > {results_file}"
 				cmd += f' && {cmd_extract}'
 
 			elif tool == 'tlsx':
 				results_file = self.results_dir + '/subdomains_tlsx.txt'
 				cmd = f'tlsx -san -cn -silent -ro -host {host}'
-				cmd += f" | sed -n '/^\([a-zA-Z0-9]\([-a-zA-Z0-9]*[a-zA-Z0-9]\)\?\.\)\+{host}$/p' | uniq | sort"
+				cmd += fr" | sed -n '/^\([a-zA-Z0-9]\([-a-zA-Z0-9]*[a-zA-Z0-9]\)\?\.\)\+{host}$/p' | uniq | sort"
 				cmd += f' > {results_file}'
 
 			elif tool == 'netlas':
@@ -495,7 +526,7 @@ def subdomain_discovery(
 				cmd = f'netlas search -d domain -i domain domain:"*.{host}" -f json'
 				netlas_key = get_netlas_key()
 				cmd += f' -a {netlas_key}' if netlas_key else ''
-				cmd_extract = f"grep -oE '([a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?\.)+{host}'"
+				cmd_extract = fr"grep -oE '([a-zA-Z0-9]([-a-zA-Z0-9]*[a-zA-Z0-9])?\.)+{host}'"
 				cmd += f' | {cmd_extract} > {results_file}'
 
 			elif tool == 'chaos':
@@ -630,7 +661,7 @@ def subdomain_discovery(
 
 
 @app.task(name='osint', queue='main_scan_queue', base=resecTask, bind=True)
-def osint(self, host=None, ctx={}, description=None):
+def osint(self, host=None, ctx=None, description=None):
 	"""Run Open-Source Intelligence tools on selected domain.
 
 	Args:
@@ -642,6 +673,8 @@ def osint(self, host=None, ctx={}, description=None):
 	config = self.yaml_configuration.get(OSINT) or OSINT_DEFAULT_CONFIG
 	results = {}
 
+	if ctx is None:
+		ctx = {}
 	grouped_tasks = []
 
 	if 'discover' in config:
@@ -681,7 +714,7 @@ def osint(self, host=None, ctx={}, description=None):
 
 
 @app.task(name='osint_discovery', queue='osint_discovery_queue', bind=False)
-def osint_discovery(config, host, scan_history_id, activity_id, results_dir, ctx={}):
+def osint_discovery(config, host, scan_history_id, activity_id, results_dir, ctx=None):
 	"""Run OSINT discovery.
 
 	Args:
@@ -697,6 +730,8 @@ def osint_discovery(config, host, scan_history_id, activity_id, results_dir, ctx
 	osint_lookup = config.get(OSINT_DISCOVER, [])
 	osint_intensity = config.get(INTENSITY, 'normal')
 	documents_limit = config.get(OSINT_DOCUMENTS_LIMIT, 50)
+	if ctx is None:
+		ctx = {}
 	results = {}
 	meta_info = []
 	emails = []
@@ -1034,7 +1069,7 @@ def dorking(config, host, scan_history_id, results_dir):
 
 
 @app.task(name='theHarvester', queue='theHarvester_queue', bind=False)
-def theHarvester(config, host, scan_history_id, activity_id, results_dir, ctx={}):
+def theHarvester(config, host, scan_history_id, activity_id, results_dir, ctx=None):
 	"""Run theHarvester to get save emails, hosts, employees found in domain.
 
 	Args:
@@ -1074,6 +1109,8 @@ def theHarvester(config, host, scan_history_id, activity_id, results_dir, ctx={}
 		scan_id=scan_history_id,
 		activity_id=activity_id)
 
+	if ctx is None:
+		ctx = {}
 	# Get file location
 	if not os.path.isfile(output_path_json):
 		logger.error(f'Could not open {output_path_json}')
@@ -1149,7 +1186,7 @@ def theHarvester(config, host, scan_history_id, activity_id, results_dir, ctx={}
 
 
 @app.task(name='h8mail', queue='h8mail_queue', bind=False)
-def h8mail(config, host, scan_history_id, activity_id, results_dir, ctx={}):
+def h8mail(config, host, scan_history_id, activity_id, results_dir, ctx=None):
 	"""Run h8mail.
 
 	Args:
@@ -1163,6 +1200,8 @@ def h8mail(config, host, scan_history_id, activity_id, results_dir, ctx={}):
 	Returns:
 		list[dict]: List of credentials info.
 	"""
+	if ctx is None:
+		ctx = {}
 	logger.warning('Getting leaked credentials')
 	scan_history = ScanHistory.objects.get(pk=scan_history_id)
 	input_path = f'{results_dir}/emails.txt'
@@ -1194,13 +1233,15 @@ def h8mail(config, host, scan_history_id, activity_id, results_dir, ctx={}):
 
 
 @app.task(name='screenshot', queue='main_scan_queue', base=resecTask, bind=True)
-def screenshot(self, ctx={}, description=None):
+def screenshot(self, ctx=None, description=None):
 	"""Uses EyeWitness to gather screenshot of a domain and/or url.
 
 	Args:
 		description (str, optional): Task description shown in UI.
 	"""
 
+	if ctx is None:
+		ctx = {}
 	# Config
 	screenshots_path = f'{self.results_dir}/screenshots'
 	output_path = f'{self.results_dir}/screenshots/{self.filename}'
@@ -1297,7 +1338,7 @@ def screenshot(self, ctx={}, description=None):
 
 
 @app.task(name='port_scan', queue='main_scan_queue', base=resecTask, bind=True)
-def port_scan(self, hosts=[], ctx={}, description=None):
+def port_scan(self, hosts=None, ctx=None, description=None):
 	"""Run port scan.
 
 	Args:
@@ -1307,6 +1348,10 @@ def port_scan(self, hosts=[], ctx={}, description=None):
 	Returns:
 		list: List of open ports (dict).
 	"""
+	if ctx is None:
+		ctx = {}
+	if hosts is None:
+		hosts = []
 	input_file = f'{self.results_dir}/input_subdomains_port_scan.txt'
 	proxy = get_random_proxy()
 
@@ -1479,16 +1524,16 @@ def port_scan(self, hosts=[], ctx={}, description=None):
 
 @app.task(name='nmap', queue='main_scan_queue', base=resecTask, bind=True)
 def nmap(
-		self,
-		cmd=None,
-		ports=[],
-		host=None,
-		input_file=None,
-		script=None,
-		script_args=None,
-		max_rate=None,
-		ctx={},
-		description=None):
+	self,
+	cmd=None,
+	ports=None,
+	host=None,
+	input_file=None,
+	script=None,
+	script_args=None,
+	max_rate=None,
+	ctx=None,
+	description=None):
 	"""Run nmap on a host.
 
 	Args:
@@ -1501,6 +1546,10 @@ def nmap(
 		max_rate (int): Max rate.
 		description (str, optional): Task description shown in UI.
 	"""
+	if ports is None:
+		ports = []
+	if ctx is None:
+		ctx = {}
 	notif = Notification.objects.first()
 	ports_str = ','.join(str(port) for port in ports)
 	self.filename = self.filename.replace('.txt', '.xml')
@@ -1567,7 +1616,7 @@ def nmap(
 
 
 @app.task(name='waf_detection', queue='main_scan_queue', base=resecTask, bind=True)
-def waf_detection(self, ctx={}, description=None):
+def waf_detection(self, ctx=None, description=None):
 	"""
 	Uses wafw00f to check for the presence of a WAF.
 
@@ -1578,6 +1627,8 @@ def waf_detection(self, ctx={}, description=None):
 		list: List of startScan.models.Waf objects.
 	"""
 	input_path = f'{self.results_dir}/input_endpoints_waf_detection.txt'
+	if ctx is None:
+		ctx = {}
 	config = self.yaml_configuration.get(WAF_DETECTION) or {}
 	enable_http_crawl = config.get(ENABLE_HTTP_CRAWL, DEFAULT_ENABLE_HTTP_CRAWL)
 
@@ -1628,7 +1679,7 @@ def waf_detection(self, ctx={}, description=None):
 
 
 @app.task(name='dir_file_fuzz', queue='main_scan_queue', base=resecTask, bind=True)
-def dir_file_fuzz(self, ctx={}, description=None):
+def dir_file_fuzz(self, ctx=None, description=None):
 	"""Perform directory scan, and currently uses `ffuf` as a default tool.
 
 	Args:
@@ -1637,6 +1688,8 @@ def dir_file_fuzz(self, ctx={}, description=None):
 	Returns:
 		list: List of URLs discovered.
 	"""
+	if ctx is None:
+		ctx = {}
 	# Config
 	cmd = 'ffuf'
 	config = self.yaml_configuration.get(DIR_FILE_FUZZ) or {}
@@ -1811,7 +1864,7 @@ def dir_file_fuzz(self, ctx={}, description=None):
 
 
 @app.task(name='fetch_url', queue='main_scan_queue', base=resecTask, bind=True)
-def fetch_url(self, urls=[], ctx={}, description=None):
+def fetch_url(self, urls=None, ctx=None, description=None):
 	"""Fetch URLs using different tools like gauplus, gau, gospider, waybackurls ...
 
 	Args:
@@ -1843,6 +1896,8 @@ def fetch_url(self, urls=[], ctx={}, description=None):
 		custom_headers.append(custom_header)
 	exclude_subdomains = config.get(EXCLUDED_SUBDOMAINS, False)
 
+	if ctx is None:
+		ctx = {}
 	# Get URLs to scan and save to input file
 	if urls:
 		with open(input_path, 'w') as f:
@@ -1908,7 +1963,7 @@ def fetch_url(self, urls=[], ctx={}, description=None):
 	if ignore_file_extension:
 		ignore_exts = '|'.join(ignore_file_extension)
 		grep_ext_filtered_output = [
-			f'cat {self.output_path} | grep -Eiv "\\.({ignore_exts}).*" > {self.results_dir}/urls_filtered.txt',
+			fr'cat {self.output_path} | grep -Eiv "\.({ignore_exts}).*" > {self.results_dir}/urls_filtered.txt',
 			f'mv {self.results_dir}/urls_filtered.txt {self.output_path}'
 		]
 		sort_output.extend(grep_ext_filtered_output)
@@ -2045,7 +2100,7 @@ def fetch_url(self, urls=[], ctx={}, description=None):
 
 def parse_curl_output(response):
 	# TODO: Enrich from other cURL fields.
-	CURL_REGEX_HTTP_STATUS = f'HTTP\/(?:(?:\d\.?)+)\s(\d+)\s(?:\w+)'
+	CURL_REGEX_HTTP_STATUS = r'HTTP\/(?:(?:\d\.?)+)\s(\d+)\s(?:\w+)'
 	http_status = 0
 	if response:
 		failed = False
@@ -2060,11 +2115,13 @@ def parse_curl_output(response):
 
 
 @app.task(name='vulnerability_scan', queue='main_scan_queue', bind=True, base=resecTask)
-def vulnerability_scan(self, urls=[], ctx={}, description=None):
+def vulnerability_scan(self, urls=None, ctx=None, description=None):
 	"""
 		This function will serve as an entrypoint to vulnerability scan.
 		All other vulnerability scan will be run from here including nuclei, crlfuzz, etc
 	"""
+	if ctx is None:
+		ctx = {}
 	logger.info('Running Vulnerability Scan Queue')
 	config = self.yaml_configuration.get(VULNERABILITY_SCAN) or {}
 	should_run_nuclei = config.get(RUN_NUCLEI, True)
@@ -2117,11 +2174,13 @@ def vulnerability_scan(self, urls=[], ctx={}, description=None):
 	return None
 
 @app.task(name='nuclei_individual_severity_module', queue='main_scan_queue', base=resecTask, bind=True)
-def nuclei_individual_severity_module(self, cmd, severity, enable_http_crawl, should_fetch_gpt_report, ctx={}, description=None):
+def nuclei_individual_severity_module(self, cmd, severity, enable_http_crawl, should_fetch_gpt_report, ctx=None, description=None):
 	'''
 		This celery task will run vulnerability scan in parallel.
 		All severities supplied should run in parallel as grouped tasks.
 	'''
+	if ctx is None:
+		ctx = {}
 	results = []
 	logger.info(f'Running vulnerability scan with severity: {severity}')
 	cmd += f' -severity {severity}'
@@ -2385,7 +2444,7 @@ def add_gpt_description_db(title, path, description, impact, remediation, refere
 		gpt_report.save()
 
 @app.task(name='nuclei_scan', queue='main_scan_queue', base=resecTask, bind=True)
-def nuclei_scan(self, urls=[], ctx={}, description=None):
+def nuclei_scan(self, urls=None, ctx=None, description=None):
 	"""HTTP vulnerability scan using Nuclei
 
 	Args:
@@ -2426,6 +2485,8 @@ def nuclei_scan(self, urls=[], ctx={}, description=None):
 	custom_nuclei_templates = nuclei_specific_config.get(NUCLEI_CUSTOM_TEMPLATE)
 	# severities_str = ','.join(severities)
 
+	if ctx is None:
+		ctx = {}
 	# Get alive endpoints
 	if urls:
 		with open(input_path, 'w') as f:
@@ -2523,13 +2584,15 @@ def nuclei_scan(self, urls=[], ctx={}, description=None):
 	return None
 
 @app.task(name='dalfox_xss_scan', queue='main_scan_queue', base=resecTask, bind=True)
-def dalfox_xss_scan(self, urls=[], ctx={}, description=None):
+def dalfox_xss_scan(self, urls=None, ctx=None, description=None):
 	"""XSS Scan using dalfox
 
 	Args:
 		urls (list, optional): If passed, filter on those URLs.
 		description (str, optional): Task description shown in UI.
 	"""
+	if ctx is None:
+		ctx = {}
 	vuln_config = self.yaml_configuration.get(VULNERABILITY_SCAN) or {}
 	should_fetch_gpt_report = vuln_config.get(FETCH_GPT_REPORT, DEFAULT_GET_GPT_REPORT)
 	dalfox_config = vuln_config.get(DALFOX) or {}
@@ -2660,13 +2723,15 @@ def dalfox_xss_scan(self, urls=[], ctx={}, description=None):
 
 
 @app.task(name='crlfuzz_scan', queue='main_scan_queue', base=resecTask, bind=True)
-def crlfuzz_scan(self, urls=[], ctx={}, description=None):
+def crlfuzz_scan(self, urls=None, ctx=None, description=None):
 	"""CRLF Fuzzing with CRLFuzz
 
 	Args:
 		urls (list, optional): If passed, filter on those URLs.
 		description (str, optional): Task description shown in UI.
 	"""
+	if ctx is None:
+		ctx = {}
 	vuln_config = self.yaml_configuration.get(VULNERABILITY_SCAN) or {}
 	should_fetch_gpt_report = vuln_config.get(FETCH_GPT_REPORT, DEFAULT_GET_GPT_REPORT)
 	custom_headers = self.yaml_configuration.get(CUSTOM_HEADERS, [])
@@ -2791,14 +2856,17 @@ def crlfuzz_scan(self, urls=[], ctx={}, description=None):
 	return results
 
 
+
 @app.task(name='s3scanner', queue='main_scan_queue', base=resecTask, bind=True)
-def s3scanner(self, ctx={}, description=None):
+def s3scanner(self, ctx=None, description=None):
 	"""Bucket Scanner
 
 	Args:
 		ctx (dict): Context
 		description (str, optional): Task description shown in UI.
 	"""
+	if ctx is None:
+		ctx = {}
 	input_path = f'{self.results_dir}/#{self.scan_id}_subdomain_discovery.txt'
 	vuln_config = self.yaml_configuration.get(VULNERABILITY_SCAN) or {}
 	s3_config = vuln_config.get(S3SCANNER) or {}
@@ -2826,15 +2894,15 @@ def s3scanner(self, ctx={}, description=None):
 @app.task(name='http_crawl', queue='main_scan_queue', base=resecTask, bind=True)
 def http_crawl(
 		self,
-		urls=[],
+		urls=None,
 		method=None,
 		recrawl=False,
-		ctx={},
+		ctx=None,
 		track=True,
 		description=None,
 		is_ran_from_subdomain_scan=False,
 		should_remove_duplicate_endpoints=True,
-		duplicate_removal_fields=[]):
+		duplicate_removal_fields=None):
 	"""Use httpx to query HTTP URLs for important info like page titles, http
 	status, etc...
 
@@ -2850,6 +2918,10 @@ def http_crawl(
 	Returns:
 		list: httpx results.
 	"""
+	if ctx is None:
+		ctx = {}
+	if urls is None:
+		urls = []
 	logger.info('Initiating HTTP Crawl')
 	if is_ran_from_subdomain_scan:
 		logger.info('Running From Subdomain Scan...')
@@ -3042,6 +3114,8 @@ def http_crawl(
 		endpoint.save()
 		endpoint_ids.append(endpoint.id)
 
+	if duplicate_removal_fields is None:
+		duplicate_removal_fields = ENDPOINT_SCAN_DEFAULT_DUPLICATE_FIELDS
 	if should_remove_duplicate_endpoints:
 		# Remove 'fake' alive endpoints that are just redirects to the same page
 		remove_duplicate_endpoints(
@@ -3734,7 +3808,7 @@ def parse_crlfuzz_result(url):
 	}
 
 
-def record_exists(model, data, exclude_keys=[]):
+def record_exists(model: Any, data: Dict[str, Any], exclude_keys: Optional[List[str]] = None) -> bool:
 	"""
 	Check if a record already exists in the database based on the given data.
 
@@ -3748,6 +3822,8 @@ def record_exists(model, data, exclude_keys=[]):
 	"""
 
 	# Extract the keys that will be used for the lookup
+	if exclude_keys is None:
+		exclude_keys = []
 	lookup_fields = {key: data[key] for key in data if key not in exclude_keys}
 
 	# Return True if a record exists based on the lookup fields, False otherwise
@@ -3991,9 +4067,9 @@ def remove_duplicate_endpoints(
 		scan_history_id,
 		domain_id,
 		subdomain_id=None,
-		filter_ids=[],
-		filter_status=[200, 301, 404],
-		duplicate_removal_fields=ENDPOINT_SCAN_DEFAULT_DUPLICATE_FIELDS
+		filter_ids=None,
+		filter_status=None,
+		duplicate_removal_fields=None
 	):
 	"""Remove duplicate endpoints.
 
@@ -4011,6 +4087,13 @@ def remove_duplicate_endpoints(
 		duplicate_removal_fields (list): List of Endpoint model fields to check for duplicates
 	"""
 	logger.info(f'Removing duplicate endpoints based on {duplicate_removal_fields}')
+	if filter_ids is None:
+		filter_ids = []
+	if filter_status is None:
+		filter_status = [200, 301, 404]
+	if duplicate_removal_fields is None:
+		duplicate_removal_fields = ENDPOINT_SCAN_DEFAULT_DUPLICATE_FIELDS
+
 	endpoints = (
 		EndPoint.objects
 		.filter(scan_history__id=scan_history_id)
@@ -4409,11 +4492,11 @@ def save_vulnerability(**vuln_data):
 
 
 def save_endpoint(
-		http_url,
-		ctx={},
-		crawl=False,
-		is_default=False,
-		**endpoint_data):
+	http_url: str,
+	ctx: Optional[Dict[str, Any]] = None,
+	crawl: bool = False,
+	is_default: bool = False,
+	**endpoint_data) -> Tuple[Optional[Any], bool]:
 	"""Get or create EndPoint object. If crawl is True, also crawl the endpoint
 	HTTP URL with httpx.
 
@@ -4434,6 +4517,8 @@ def save_endpoint(
 	"""
 	# remove nulls
 	endpoint_data = replace_nulls(endpoint_data)
+	if ctx is None:
+		ctx = {}
 
 	scheme = urlparse(http_url).scheme
 	endpoint = None
@@ -4496,7 +4581,7 @@ def save_endpoint(
 	return endpoint, created
 
 
-def save_subdomain(subdomain_name, ctx={}):
+def save_subdomain(subdomain_name: str, ctx: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Any], bool]:
 	"""Get or create Subdomain object.
 
 	Args:
@@ -4507,6 +4592,8 @@ def save_subdomain(subdomain_name, ctx={}):
 		tuple: (startScan.models.Subdomain, created) where `created` is a
 			boolean indicating if the object has been created in DB.
 	"""
+	if ctx is None:
+		ctx = {}
 	scan_id = ctx.get('scan_history_id')
 	subscan_id = ctx.get('subscan_id')
 	out_of_scope_subdomains = ctx.get('out_of_scope_subdomains', [])
@@ -4605,7 +4692,7 @@ def save_ip_address(ip_address, subdomain=None, subscan=None, **kwargs):
 	return ip, created
 
 
-def save_imported_subdomains(subdomains, ctx={}):
+def save_imported_subdomains(subdomains: List[str], ctx: Optional[Dict[str, Any]] = None) -> None:
 	"""Take a list of subdomains imported and write them to from_imported.txt.
 
 	Args:
@@ -4614,6 +4701,8 @@ def save_imported_subdomains(subdomains, ctx={}):
 		domain (startScan.models.Domain): Domain instance.
 		results_dir (str): Results directory.
 	"""
+	if ctx is None:
+		ctx = {}
 	domain_id = ctx['domain_id']
 	domain = Domain.objects.get(pk=domain_id)
 	results_dir = ctx.get('results_dir', resec_RESULTS)

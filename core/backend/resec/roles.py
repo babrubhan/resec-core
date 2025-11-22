@@ -1,5 +1,15 @@
 from rolepermissions.roles import AbstractUserRole
-from resec.definitions import *
+from resec.definitions import (
+    PERM_MODIFY_SYSTEM_CONFIGURATIONS,
+    PERM_MODIFY_SCAN_CONFIGURATIONS,
+    PERM_MODIFY_SCAN_RESULTS,
+    PERM_MODIFY_WORDLISTS,
+    PERM_MODIFY_INTERESTING_LOOKUP,
+    PERM_MODIFY_SCAN_REPORT,
+    PERM_INITATE_SCANS_SUBSCANS,
+    PERM_MODIFY_TARGETS,
+)
+
 
 class SysAdmin(AbstractUserRole):
     available_permissions = {
