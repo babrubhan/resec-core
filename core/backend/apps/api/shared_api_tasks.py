@@ -3,7 +3,7 @@ import requests
 
 from resec.common_func import create_inappnotification, get_hackerone_key_username
 from resec.definitions import PROJECT_LEVEL_NOTIFICATION, HACKERONE_ALLOWED_ASSET_TYPES
-from resec.celery import app
+from resec.celery_app import app
 from resec.database_utils import bulk_import_targets
 
 @app.task(name='import_hackerone_programs_task', bind=False, queue='api_queue')

@@ -14,7 +14,7 @@ from django_celery_beat.models import (ClockedSchedule, IntervalSchedule, Period
 from rolepermissions.decorators import has_permission_decorator
 
 
-from resec.celery import app
+from resec.celery_app import app
 from resec.charts import *
 from resec.common_func import *
 from resec.definitions import ABORTED_TASK, SUCCESS_TASK

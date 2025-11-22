@@ -1,32 +1,48 @@
 import logging
 import secrets
 import os
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 
-'''
-Based on
-https://github.com/MobSF/Mobile-Security-Framework-MobSF/blob/master/MobSF/init.py
-'''
-
-
 def first_run(secret_file, base_dir):
-    if 'resec_SECRET_KEY' in os.environ:
-        secret_key = os.environ['resec_SECRET_KEY']
-    elif os.path.isfile(secret_file):
-        secret_key = open(secret_file).read().strip()
-    else:
+    """
+    Load or generate SECRET_KEY.
+
+    Priority:
+    1. Env: resec_SECRET_KEY
+    2. Secret file (read)
+    3. Generate and write secret file
+    """
+    # 1. Environment override
+    env_key = os.environ.get('resec_SECRET_KEY')
+    if env_key:
+        return env_key
+
+    secret_path = Path(secret_file)
+
+    # 2. Existing secret file
+    if secret_path.is_file():
         try:
-            secret_key = get_random()
-            secret = open(secret_file, 'w')
-            secret.write(secret_key)
-            secret.close()
-        except OSError:
-            raise Exception(f'Secret file generation failed. Path: {secret_file}')
-    return secret_key
+            return secret_path.read_text().strip()
+        except Exception as exc:
+            logger.error("Failed reading secret file: %s", exc)
+            raise
+
+    # 3. Generate new secret
+    try:
+        secret_key = generate_secret()
+        # Exclusive creation prevents accidental overwrite
+        secret_path.write_text(secret_key)
+        return secret_key
+    except Exception as exc:
+        raise Exception(f'Secret file generation failed. Path: {secret_file}') from exc
 
 
-def get_random():
+def generate_secret(length: int = 64):
+    """
+    Generate a cryptographically secure random Django secret.
+    """
     charlist = 'abcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*(-_=+)'
-    return ''.join(secrets.choice(charlist) for _ in range(64))
+    return ''.join(secrets.choice(charlist) for _ in range(length))

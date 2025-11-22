@@ -1,5 +1,13 @@
 from rest_framework import serializers
-from apps.targetApp.models import *
+from apps.targetApp.models import (
+    HistoricalIP,
+    RelatedDomain,
+    NameServer,
+    Registrar,
+    DomainRegistration,
+    WhoisStatus,
+    DNSRecord
+)
 
 
 class HistoricalIPSerializer(serializers.ModelSerializer):
@@ -11,7 +19,7 @@ class HistoricalIPSerializer(serializers.ModelSerializer):
 class RelatedDomainSerializer(serializers.ModelSerializer):
     class Meta:
         model = RelatedDomain
-        fields = '__all__'
+        fields = ['name']
 
 
 class NameServersSerializer(serializers.ModelSerializer):
@@ -31,6 +39,7 @@ class DomainRegistrationSerializer(serializers.ModelSerializer):
         model = DomainRegistration
         fields = [
             'name',
+            'id_str',
             'organization',
             'address',
             'city',
@@ -41,6 +50,7 @@ class DomainRegistrationSerializer(serializers.ModelSerializer):
             'phone',
             'fax'
         ]
+
 
 class DomainWhoisStatusSerializer(serializers.ModelSerializer):
     class Meta:

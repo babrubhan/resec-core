@@ -21,7 +21,7 @@ from django.core.cache import cache
 
 from apps.dashboard.models import *
 from apps.recon_note.models import *
-from resec.celery import app
+from resec.celery_app import app
 from resec.common_func import *
 from resec.database_utils import *
 from resec.definitions import ABORTED_TASK
